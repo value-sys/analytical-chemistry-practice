@@ -82,7 +82,9 @@ legend,.mini-label{font-size:13px;color:var(--muted);margin-bottom:8px}
 .feedback.good{color:var(--green)}
 .feedback.bad{color:var(--red)}
 .answer,.source,.original{margin-top:14px;border-top:1px solid var(--line);padding-top:10px;font-size:13px}
-.answer{margin-top:21px}
+.answer{margin-top:14px}
+.wrong-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:16px}
+.wrong-actions [role=status]{font-size:13px;color:var(--muted)}
 .answer summary{font-size:15px;font-weight:670;color:var(--green-deep);display:flex;align-items:center;gap:9px;padding:4px 0}
 .answer summary::before,.source summary::before,.original summary::before{content:"+";display:inline-block;color:var(--green);margin-right:5px}
 .answer[open] summary::before,.source[open] summary::before,.original[open] summary::before{content:"−"}
@@ -123,7 +125,7 @@ textarea{width:100%;min-height:86px;resize:vertical;border:1px solid var(--line)
     <p id="storage-notice" class="storage-notice" role="status" hidden>浏览器未开放本地文件存储。关闭网页后，本次作答进度和错题不会保留。</p>
     <div id="empty" class="card empty" hidden>
       <h2>错题本是空的</h2>
-      <p>有明确答案的选择题或判断题答错后，会出现在这里。</p>
+      <p>答错的选择题和判断题会自动加入。你也可以在任意题目下方手动加入。</p>
       <div><button id="back-to-bank" class="secondary">返回题库</button></div>
     </div>
     <section id="practice" aria-label="刷题">
@@ -150,6 +152,10 @@ textarea{width:100%;min-height:86px;resize:vertical;border:1px solid var(--line)
             <span id="feedback" class="feedback" role="status"></span>
           </div>
         </form>
+        <div class="wrong-actions">
+          <button class="secondary" id="toggle-wrong" type="button">加入错题本</button>
+          <span id="wrong-status" role="status"></span>
+        </div>
         <details class="answer" id="answer">
           <summary>查看答案</summary>
           <div class="answer-body"><div class="provenance" id="provenance"></div><div class="answer-copy" id="answer-copy"></div></div>
@@ -331,6 +337,8 @@ function render() {
   sources.replaceChildren(...question.src.map(source => element('li','',bank.sources[source.s]+
     ' · PDF 第 '+source.p.join('、')+' 页'+(source.c ? ' · 第 '+source.c+' 章' : '')+' · '+typeNames[source.t]+' 第 '+source.n+' 题')));
   renderControls(question);
+  renderWrongButton(question);
+  setText('wrong-status','');
   byId('previous').disabled = index <= 0;
   byId('next').disabled = index >= list.length-1;
   byId('position').replaceChildren(...list.map((_,i) => {
@@ -370,10 +378,7 @@ function renderControls(question) {
     choices.append(option);
   }
   if (previous?.attempted && question.grade) {
-    const result = previous.correct
-      ? (review ? '答对了，已移出错题本' : '答对了')
-      : (review ? '答错了，仍保留在错题本' : '答错了，已加入错题本');
-    feedback(previous.correct,result);
+    renderGradingFeedback(question,previous.correct);
   } else feedback(null,'');
   visible('submit',!previous?.attempted);
   visible('retry',Boolean(previous?.attempted && !review?.correct));
@@ -385,6 +390,46 @@ function feedback(status,text) {
   setText('feedback',text);
 }
 function activeQuestion() {return questions.get((review?.group || selection())?.id);}
+function renderGradingFeedback(question,correct) {
+  const status = state.wrong.includes(question.id);
+  const result = correct
+    ? (review && !status ? '答对了，已移出错题本' : '答对了')
+    : (status ? (review ? '答错了，仍保留在错题本' : '答错了，已加入错题本') : '答错了');
+  feedback(correct,result);
+}
+function renderWrongButton(question) {
+  const saved = state.wrong.includes(question.id);
+  setText('toggle-wrong', saved ? '移出错题本' : '加入错题本');
+}
+function toggleWrong() {
+  const question = activeQuestion();
+  if (!question) return;
+  const saved = state.wrong.includes(question.id);
+  const current = selection();
+  if (saved && state.mode === 'wrong') {
+    const list = groupQuestions(current.type,current.topic);
+    const index = list.findIndex(item => item.id === question.id);
+    state.wrong = state.wrong.filter(id => id !== question.id);
+    list.splice(index,1);
+    choose(current.type,current.topic,list[Math.min(index,list.length-1)]?.id);
+    (activeQuestion() ? byId('toggle-wrong') : byId('back-to-bank')).focus();
+  } else {
+    if (saved) state.wrong = state.wrong.filter(id => id !== question.id);
+    else state.wrong.push(question.id);
+    persist();
+    setText('wrong-count',String(state.wrong.length));
+    if (state.mode === 'wrong') {
+      directory(current);
+      setText('progress-label','剩余 '+state.wrong.length+' 道错题');
+    }
+    renderWrongButton(question);
+    const previous = state.history[question.id];
+    if (!retrying && previous?.attempted && (state.mode === 'all' || review)) {
+      renderGradingFeedback(question,previous.correct);
+    }
+  }
+  setText('wrong-status',saved ? '已移出错题本' : '已加入错题本');
+}
 function markSeen(question) {
   state.history[question.id] = {...state.history[question.id],seen:true};
   persist();
@@ -425,6 +470,7 @@ byId('wrong-mode').addEventListener('click', () => {
     persist();
   } else switchMode('wrong');
 });
+byId('toggle-wrong').addEventListener('click', toggleWrong);
 byId('previous').addEventListener('click', () => move((list,index) => index-1));
 byId('next').addEventListener('click', () => move((list,index) => index+1));
 byId('position').addEventListener('change',event => move(() => Number(event.target.value)));
